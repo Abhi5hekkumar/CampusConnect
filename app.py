@@ -16,7 +16,7 @@ import base64
 import hmac
 import secrets
 import sqlite3
-import libsql_experimental as libsql
+import libsql
 import smtplib
 import re
 import json
