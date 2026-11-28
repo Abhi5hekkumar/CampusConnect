@@ -16,6 +16,7 @@ import base64
 import hmac
 import secrets
 import sqlite3
+import libsql_experimental as libsql
 import smtplib
 import re
 import json
@@ -87,7 +88,16 @@ faq_df = pd.read_csv(FAQ_PATH)
 
 # ---------------- Database and authentication ----------------
 def db_connect():
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    """Connect to Turso Cloud when credentials are configured; otherwise use local SQLite."""
+    turso_url = get_config("TURSO_DATABASE_URL").strip()
+    turso_token = get_config("TURSO_AUTH_TOKEN").strip()
+
+    if turso_url and turso_token:
+        conn = libsql.connect(turso_url, auth_token=turso_token)
+    else:
+        # Local development fallback. Streamlit Cloud should have both secrets configured.
+        conn = sqlite3.connect(DB_PATH, timeout=10)
+
     conn.row_factory = sqlite3.Row
     return conn
 
