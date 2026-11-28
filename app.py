@@ -123,7 +123,7 @@ def init_database():
         """)
         conn.execute("CREATE TABLE IF NOT EXISTS timetable_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, course TEXT NOT NULL, file_name TEXT NOT NULL, file_type TEXT NOT NULL, file_data BLOB NOT NULL, uploaded_on TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         conn.execute("CREATE TABLE IF NOT EXISTS password_reset_tokens (username TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, temporary_password INTEGER NOT NULL DEFAULT 1)")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(students)")}
+        columns = {row["name"] if hasattr(row, "keys") else row[1] for row in conn.execute("PRAGMA table_info(students)")}
         if "email" not in columns:
             conn.execute("ALTER TABLE students ADD COLUMN email TEXT")
         if "role" not in columns:
