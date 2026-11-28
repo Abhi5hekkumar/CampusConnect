@@ -299,7 +299,7 @@ OFFICIAL_PUBLIC_INFO = {
     "vision": ("Our vision", "Be known globally for value-added education, innovation, and research at the intersection of disciplines in service of humankind."),
     "history": ("Founding and history", "The official GNIOT history page states that the institute was established in 2001 by Shri Ram Educational Trust, Noida. The Trust was formed in 2000. GNIOT is located in Knowledge Park II, Greater Noida, Uttar Pradesh. Please verify any individual founder attribution with the college before publishing it."),
 }
- with db_connect() as conn:
+with db_connect() as conn:
     for section, (title, content) in OFFICIAL_PUBLIC_INFO.items():
         existing = conn.execute(
             "SELECT content FROM college_info WHERE section=?",
