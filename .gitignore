@@ -6,3 +6,4 @@ __pycache__/
 students.db
 students_*_backup.db
 app_phase*_backup.py
+.streamlit/secrets.toml

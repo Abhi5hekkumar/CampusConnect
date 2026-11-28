@@ -7,4 +7,4 @@ gTTS
 streamlit-mic-recorder
 pydub
 bcrypt
-turso_serverless
+libsql
