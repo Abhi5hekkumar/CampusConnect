@@ -112,7 +112,6 @@ def init_database():
             )
         """)
         conn.execute("CREATE TABLE IF NOT EXISTS timetable_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, course TEXT NOT NULL, file_name TEXT NOT NULL, file_type TEXT NOT NULL, file_data BLOB NOT NULL, uploaded_on TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
-        conn.execute("CREATE TABLE IF NOT EXISTS email_verifications (email TEXT PRIMARY KEY, otp_hash TEXT NOT NULL, expires_at TEXT NOT NULL, purpose TEXT NOT NULL, payload TEXT, verified INTEGER NOT NULL DEFAULT 0)")
         conn.execute("CREATE TABLE IF NOT EXISTS password_reset_tokens (username TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, temporary_password INTEGER NOT NULL DEFAULT 1)")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(students)")}
         if "email" not in columns:
@@ -158,24 +157,6 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
     except Exception as e:
         st.error(f"Email could not be sent: {e}")
         return False
-
-def create_email_otp(email: str, purpose: str, payload: str = "") -> bool:
-    email=email.strip().lower(); otp=f"{secrets.randbelow(1000000):06d}"
-    expires=(datetime.utcnow()+timedelta(minutes=10)).isoformat()
-    if not send_email(email,"College portal email verification",f"Your verification code is {otp}. It expires in 10 minutes."):
-        return False
-    with db_connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO email_verifications(email,otp_hash,expires_at,purpose,payload,verified) VALUES(?,?,?,?,?,0)", (email,hash_password(otp),expires,purpose,payload))
-        conn.commit()
-    return True
-
-def check_email_otp(email: str, otp: str, purpose: str) -> bool:
-    with db_connect() as conn:
-        row=conn.execute("SELECT otp_hash,expires_at,purpose FROM email_verifications WHERE email=?",(email.strip().lower(),)).fetchone()
-        if not row or row["purpose"]!=purpose or datetime.utcnow()>datetime.fromisoformat(row["expires_at"]): return False
-        if not password_matches(row["otp_hash"],otp.strip()): return False
-        conn.execute("UPDATE email_verifications SET verified=1 WHERE email=?",(email.strip().lower(),)); conn.commit()
-        return True
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
@@ -493,72 +474,83 @@ if not st.session_state.logged_in:
                     else: st.error("We couldn't sign you in. Check your username and password.")
             with register_tab:
                 with st.form("register_form", clear_on_submit=False, border=False):
-                    new_name=st.text_input("Full name", placeholder="As shown on your college records")
-                    new_username=st.text_input("Choose a username", placeholder="At least 3 characters")
-                    new_email=st.text_input("College or personal email", placeholder="you@example.com")
-                    new_course=st.selectbox("Course / programme", ["B.Tech CSE", "B.Tech IT", "B.Tech ECE", "B.Tech Mechanical", "MBA", "MCA", "Other"])
-                    new_password=st.text_input("Create password", type="password", help="Use at least 10 characters.")
-                    confirm_password=st.text_input("Confirm password", type="password")
-                    register_submit=st.form_submit_button("Create student account", use_container_width=True, type="primary")
+                    new_name = st.text_input("Full name", placeholder="As shown on your college records")
+                    new_username = st.text_input("Choose a username", placeholder="At least 3 characters")
+                    new_email = st.text_input("College or personal email", placeholder="you@example.com")
+                    new_course = st.selectbox("Course / programme", ["B.Tech CSE", "B.Tech IT", "B.Tech ECE", "B.Tech Mechanical", "MBA", "MCA", "Other"])
+                    new_password = st.text_input("Create password", type="password", help="Use at least 10 characters.")
+                    confirm_password = st.text_input("Confirm password", type="password")
+                    register_submit = st.form_submit_button("Create student account", use_container_width=True, type="primary")
+
                 if register_submit:
-                    if new_password != confirm_password: st.error("Passwords do not match.")
-                    elif not valid_email(new_email): st.error("Enter a valid email address.")
+                    if not all([new_name.strip(), new_username.strip(), new_email.strip(), new_course, new_password]):
+                        st.error("Please complete every field.")
+                    elif new_password != confirm_password:
+                        st.error("Passwords do not match.")
+                    elif not valid_email(new_email):
+                        st.error("Enter a valid email address.")
+                    elif len(new_username.strip()) < 3 or not new_username.strip().replace("_", "").replace("-", "").isalnum():
+                        st.error("Username must be at least 3 characters and use letters, numbers, _ or -.")
+                    elif len(new_password) < 10:
+                        st.error("Use a password with at least 10 characters.")
                     else:
-                        with db_connect() as conn: duplicate=conn.execute("SELECT 1 FROM students WHERE lower(username)=lower(?) OR lower(email)=lower(?)",(new_username.strip(),new_email.strip().lower())).fetchone()
-                        if duplicate: st.error("That username or email is already registered.")
-                        else:
-                            pending=json.dumps({"name":new_name,"username":new_username,"email":new_email,"password":new_password,"course":new_course})
-                            if create_email_otp(new_email,"student_registration",pending): st.session_state.pending_student_registration=pending; st.success("Verification code sent to your email. Enter it below to complete registration.")
-                if st.session_state.get("pending_student_registration"):
-                    with st.form("student_email_otp_form"):
-                        verification_code=st.text_input("6-digit email verification code",max_chars=6)
-                        verify_submit=st.form_submit_button("Verify email and create account")
-                    if verify_submit:
-                        pending=json.loads(st.session_state.pending_student_registration); email=pending["email"]
-                        if check_email_otp(email,verification_code,"student_registration"):
-                            ok,message=register_student(pending["name"],pending["username"],email,pending["password"],pending["course"])
-                            (st.success if ok else st.error)(message)
-                            if ok: del st.session_state.pending_student_registration; st.info("Email verified. Your account is ready; sign in.")
-                        else: st.error("Invalid or expired verification code. Request a new code by submitting the registration form again.")
+                        ok, message = register_student(new_name, new_username, new_email, new_password, new_course)
+                        (st.success if ok else st.error)(message)
+                        if ok:
+                            st.info("Your account is ready. You can now sign in.")
+
         elif auth_mode == "Teacher / Faculty":
             st.caption("Faculty access is reviewed by the college administrator. Requests do not grant access automatically.")
             request_tab, faculty_login_tab = st.tabs(["Request faculty access", "Faculty login"])
             with request_tab:
                 with st.form("faculty_request_form", clear_on_submit=True):
-                    fac_name=st.text_input("Full name")
-                    fac_username=st.text_input("Choose username")
-                    fac_email=st.text_input("Official / college email")
-                    fac_department=st.selectbox("Department", ["Computer Science & Engineering", "Information Technology", "Electronics & Communication", "Mechanical Engineering", "Management", "Applied Sciences", "Administration", "Other"])
-                    fac_designation=st.text_input("Designation", placeholder="e.g. Assistant Professor")
-                    fac_password=st.text_input("Create password", type="password", help="Use at least 10 characters.")
-                    fac_confirm=st.text_input("Confirm password", type="password")
-                    fac_submit=st.form_submit_button("Submit faculty access request", use_container_width=True, type="primary")
+                    fac_name = st.text_input("Full name")
+                    fac_username = st.text_input("Choose username")
+                    fac_email = st.text_input("Official / college email")
+                    fac_department = st.selectbox("Department", ["Computer Science & Engineering", "Information Technology", "Electronics & Communication", "Mechanical Engineering", "Management", "Applied Sciences", "Administration", "Other"])
+                    fac_designation = st.text_input("Designation", placeholder="e.g. Assistant Professor")
+                    fac_password = st.text_input("Create password", type="password", help="Use at least 10 characters.")
+                    fac_confirm = st.text_input("Confirm password", type="password")
+                    fac_submit = st.form_submit_button("Submit faculty access request", use_container_width=True, type="primary")
+
                 if fac_submit:
-                    if not all([fac_name.strip(),fac_username.strip(),fac_email.strip(),fac_department,fac_designation.strip()]): st.error("Please complete every field.")
-                    elif not valid_email(fac_email): st.error("Enter a valid email address.")
-                    elif len(fac_username.strip())<3: st.error("Username must contain at least 3 characters.")
-                    elif len(fac_password)<10: st.error("Password must contain at least 10 characters.")
-                    elif fac_password != fac_confirm: st.error("Passwords do not match.")
+                    if not all([fac_name.strip(), fac_username.strip(), fac_email.strip(), fac_department, fac_designation.strip(), fac_password]):
+                        st.error("Please complete every field.")
+                    elif not valid_email(fac_email):
+                        st.error("Enter a valid email address.")
+                    elif len(fac_username.strip()) < 3 or not fac_username.strip().replace("_", "").replace("-", "").isalnum():
+                        st.error("Username must be at least 3 characters and use letters, numbers, _ or -.")
+                    elif len(fac_password) < 10:
+                        st.error("Password must contain at least 10 characters.")
+                    elif fac_password != fac_confirm:
+                        st.error("Passwords do not match.")
                     else:
-                        with db_connect() as conn: existing=conn.execute("SELECT username FROM students WHERE lower(username)=lower(?) OR lower(email)=lower(?) UNION SELECT username FROM faculty_access_requests WHERE lower(username)=lower(?) OR lower(email)=lower(?)",(fac_username.strip(),fac_email.strip().lower(),fac_username.strip(),fac_email.strip().lower())).fetchone()
-                        if existing: st.error("That username or email is already in use.")
+                        with db_connect() as conn:
+                            existing = conn.execute(
+                                """SELECT username FROM students
+                                   WHERE lower(username)=lower(?) OR lower(email)=lower(?)
+                                   UNION
+                                   SELECT username FROM faculty_access_requests
+                                   WHERE lower(username)=lower(?) OR lower(email)=lower(?)""",
+                                (fac_username.strip(), fac_email.strip().lower(), fac_username.strip(), fac_email.strip().lower())
+                            ).fetchone()
+                        if existing:
+                            st.error("That username or email is already in use.")
                         else:
-                            pending=json.dumps({"name":fac_name,"username":fac_username,"email":fac_email,"department":fac_department,"designation":fac_designation,"password":fac_password})
-                            if create_email_otp(fac_email,"faculty_registration",pending): st.session_state.pending_faculty_registration=pending; st.success("Verification code sent. Verify your email to submit the faculty request.")
-                if st.session_state.get("pending_faculty_registration"):
-                    with st.form("faculty_email_otp_form"):
-                        faculty_otp=st.text_input("6-digit email verification code",max_chars=6)
-                        faculty_verify=st.form_submit_button("Verify email and submit request")
-                    if faculty_verify:
-                        pending=json.loads(st.session_state.pending_faculty_registration); email=pending["email"]
-                        if check_email_otp(email,faculty_otp,"faculty_registration"):
                             try:
                                 with db_connect() as conn:
-                                    conn.execute("INSERT INTO faculty_access_requests(full_name,username,email,department,designation,password_hash) VALUES(?,?,?,?,?,?)",(pending["name"].strip(),pending["username"].strip(),email.strip().lower(),pending["department"],pending["designation"].strip(),hash_password(pending["password"])))
+                                    conn.execute(
+                                        """INSERT INTO faculty_access_requests
+                                           (full_name,username,email,department,designation,password_hash)
+                                           VALUES(?,?,?,?,?,?)""",
+                                        (fac_name.strip(), fac_username.strip(), fac_email.strip().lower(),
+                                         fac_department, fac_designation.strip(), hash_password(fac_password))
+                                    )
                                     conn.commit()
-                                del st.session_state.pending_faculty_registration; st.success("Email verified. Faculty access request submitted; admin approval is required.")
-                            except sqlite3.IntegrityError: st.error("This username or email has already been submitted.")
-                        else: st.error("Invalid or expired verification code. Submit the request again to receive a new code.")
+                                st.success("Faculty access request submitted. Administrator approval is required.")
+                            except sqlite3.IntegrityError:
+                                st.error("This username or email has already been submitted.")
+
             with faculty_login_tab:
                 st.info("Faculty sign-in will be enabled after your request is approved. If already approved, use the credentials confirmed by the administrator.")
                 with st.form("faculty_login_form"):
