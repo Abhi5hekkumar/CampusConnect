@@ -606,7 +606,13 @@ if not st.session_state.logged_in:
 
     st.markdown("### College information")
     with db_connect() as conn:
-        public_info={r["section"]:dict(r) for r in conn.execute("SELECT section,title,content FROM college_info WHERE section IN ('about','mission','vision','history')").fetchall()}
+        public_info = {}
+cursor = conn.execute("SELECT section,title,content FROM college_info WHERE section IN ('about','mission','vision','history')")
+while True:
+    row = cursor.fetchone()
+    if row is None:
+        break
+    public_info[row[0]] = {"section": row[0], "title": row[1], "content": row[2]}
     info_tabs=st.tabs(["About us", "Mission", "Vision", "History"])
     info_defaults={"about":("About the college","College overview will be published by the administrator."),"mission":("Our mission","The official mission statement will be published by the administrator."),"vision":("Our vision","The official vision statement will be published by the administrator."),"history":("History and founding","Verified founding details will be published by the administrator.")}
     for tab,key in zip(info_tabs,["about","mission","vision","history"]):
