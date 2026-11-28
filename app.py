@@ -304,7 +304,7 @@ with db_connect() as conn:
         existing = conn.execute("SELECT content FROM college_info WHERE section=?", (section,)).fetchone()
         if not existing:
             conn.execute("INSERT INTO college_info(section,title,content) VALUES(?,?,?)", (section, title, content))
-            elif not (existing[0] or "").strip():
+        elif not (existing[0] or "").strip():
             conn.execute("UPDATE college_info SET title=?, content=? WHERE section=?", (title, content, section))
     conn.commit()
 
