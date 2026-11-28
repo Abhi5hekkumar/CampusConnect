@@ -299,13 +299,32 @@ OFFICIAL_PUBLIC_INFO = {
     "vision": ("Our vision", "Be known globally for value-added education, innovation, and research at the intersection of disciplines in service of humankind."),
     "history": ("Founding and history", "The official GNIOT history page states that the institute was established in 2001 by Shri Ram Educational Trust, Noida. The Trust was formed in 2000. GNIOT is located in Knowledge Park II, Greater Noida, Uttar Pradesh. Please verify any individual founder attribution with the college before publishing it."),
 }
-with db_connect() as conn:
+ with db_connect() as conn:
     for section, (title, content) in OFFICIAL_PUBLIC_INFO.items():
-        existing = conn.execute("SELECT content FROM college_info WHERE section=?", (section,)).fetchone()
+        existing = conn.execute(
+            "SELECT content FROM college_info WHERE section=?",
+            (section,)
+        )
+
+        if hasattr(existing, "fetchone"):
+            existing = existing.fetchone()
+        else:
+            existing = None
+
         if not existing:
-            conn.execute("INSERT INTO college_info(section,title,content) VALUES(?,?,?)", (section, title, content))
-        elif not (existing[0] or "").strip():
-            conn.execute("UPDATE college_info SET title=?, content=? WHERE section=?", (title, content, section))
+            conn.execute(
+                "INSERT INTO college_info(section,title,content) VALUES(?,?,?)",
+                (section, title, content)
+            )
+        else:
+            existing_content = existing[0] if isinstance(existing, tuple) else existing["content"]
+
+            if not (existing_content or "").strip():
+                conn.execute(
+                    "UPDATE college_info SET title=?, content=? WHERE section=?",
+                    (title, content, section)
+                )
+
     conn.commit()
 
 # ---------------- Preserve the existing voice chatbot ----------------
