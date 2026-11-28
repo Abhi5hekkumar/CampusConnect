@@ -98,7 +98,7 @@ def db_connect():
         # Local development fallback. Streamlit Cloud should have both secrets configured.
         conn = sqlite3.connect(DB_PATH, timeout=10)
 
-        conn.row_factory = sqlite3.Row
+        
     return conn
 
 def init_database():
