@@ -16,6 +16,12 @@ import base64
 import hmac
 import secrets
 import sqlite3
+import smtplib
+import re
+import json
+from email.message import EmailMessage
+from datetime import datetime, timedelta
+
 from io import BytesIO
 from pathlib import Path
 
@@ -105,6 +111,9 @@ def init_database():
                 schedule TEXT NOT NULL
             )
         """)
+        conn.execute("CREATE TABLE IF NOT EXISTS timetable_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, course TEXT NOT NULL, file_name TEXT NOT NULL, file_type TEXT NOT NULL, file_data BLOB NOT NULL, uploaded_on TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        conn.execute("CREATE TABLE IF NOT EXISTS email_verifications (email TEXT PRIMARY KEY, otp_hash TEXT NOT NULL, expires_at TEXT NOT NULL, purpose TEXT NOT NULL, payload TEXT, verified INTEGER NOT NULL DEFAULT 0)")
+        conn.execute("CREATE TABLE IF NOT EXISTS password_reset_tokens (username TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, temporary_password INTEGER NOT NULL DEFAULT 1)")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(students)")}
         if "email" not in columns:
             conn.execute("ALTER TABLE students ADD COLUMN email TEXT")
@@ -131,6 +140,42 @@ def init_database():
         conn.execute("CREATE TABLE IF NOT EXISTS college_events (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, event_date TEXT NOT NULL, details TEXT, category TEXT NOT NULL DEFAULT 'Event')")
         conn.execute("CREATE TABLE IF NOT EXISTS assignment_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, assignment_id INTEGER NOT NULL, username TEXT NOT NULL, submitted_on TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, file_name TEXT NOT NULL, file_data BLOB NOT NULL, status TEXT NOT NULL DEFAULT 'Submitted', feedback TEXT, UNIQUE(assignment_id, username))")
         conn.commit()
+
+def valid_email(email: str) -> bool:
+    return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()))
+
+def send_email(to_email: str, subject: str, body: str) -> bool:
+    host=get_config("SMTP_HOST"); port=int(get_config("SMTP_PORT", "587") or 587)
+    sender=get_config("SMTP_EMAIL"); password=get_config("SMTP_PASSWORD")
+    if not all([host,sender,password]):
+        st.error("Email service is not configured. Add SMTP_HOST, SMTP_PORT, SMTP_EMAIL and SMTP_PASSWORD to .env / Streamlit secrets.")
+        return False
+    msg=EmailMessage(); msg["Subject"]=subject; msg["From"]=sender; msg["To"]=to_email; msg.set_content(body)
+    try:
+        with smtplib.SMTP(host,port,timeout=20) as server:
+            server.starttls(); server.login(sender,password); server.send_message(msg)
+        return True
+    except Exception as e:
+        st.error(f"Email could not be sent: {e}")
+        return False
+
+def create_email_otp(email: str, purpose: str, payload: str = "") -> bool:
+    email=email.strip().lower(); otp=f"{secrets.randbelow(1000000):06d}"
+    expires=(datetime.utcnow()+timedelta(minutes=10)).isoformat()
+    if not send_email(email,"College portal email verification",f"Your verification code is {otp}. It expires in 10 minutes."):
+        return False
+    with db_connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO email_verifications(email,otp_hash,expires_at,purpose,payload,verified) VALUES(?,?,?,?,?,0)", (email,hash_password(otp),expires,purpose,payload))
+        conn.commit()
+    return True
+
+def check_email_otp(email: str, otp: str, purpose: str) -> bool:
+    with db_connect() as conn:
+        row=conn.execute("SELECT otp_hash,expires_at,purpose FROM email_verifications WHERE email=?",(email.strip().lower(),)).fetchone()
+        if not row or row["purpose"]!=purpose or datetime.utcnow()>datetime.fromisoformat(row["expires_at"]): return False
+        if not password_matches(row["otp_hash"],otp.strip()): return False
+        conn.execute("UPDATE email_verifications SET verified=1 WHERE email=?",(email.strip().lower(),)); conn.commit()
+        return True
 
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
@@ -196,6 +241,21 @@ def get_student_data(username):
         return {"name": row["name"], "fee_status": row["fee_status"], "course": row["course"],
                 "email": row["email"], "profile_picture": row["profile_picture"]}
     return None
+
+def show_timetable_uploads(course):
+    with db_connect() as conn:
+        uploads=conn.execute("SELECT id,file_name,file_type,file_data,uploaded_on FROM timetable_uploads WHERE course IN (?, 'All courses') ORDER BY uploaded_on DESC",(course,)).fetchall()
+    if uploads:
+        st.markdown("### Uploaded timetable files")
+        for item in uploads:
+            st.caption(f"{item['file_name']} · uploaded {item['uploaded_on']}")
+            if item['file_type'].startswith("image/"):
+                st.image(item['file_data'],caption=item['file_name'],use_container_width=True)
+            elif item['file_type']=="application/pdf":
+                import base64
+                pdf64=base64.b64encode(item['file_data']).decode("ascii")
+                st.markdown(f'<iframe src="data:application/pdf;base64,{pdf64}" width="100%" height="650" type="application/pdf"></iframe>',unsafe_allow_html=True)
+                st.download_button("Download timetable PDF",data=item['file_data'],file_name=item['file_name'],mime=item['file_type'],key=f"timetable_pdf_{item['id']}")
 
 def get_course_timetable(course):
     with db_connect() as conn:
@@ -442,10 +502,24 @@ if not st.session_state.logged_in:
                     register_submit=st.form_submit_button("Create student account", use_container_width=True, type="primary")
                 if register_submit:
                     if new_password != confirm_password: st.error("Passwords do not match.")
+                    elif not valid_email(new_email): st.error("Enter a valid email address.")
                     else:
-                        ok,message=register_student(new_name,new_username,new_email,new_password,new_course)
-                        (st.success if ok else st.error)(message)
-                        if ok: st.info("Your account is ready. Open Student login to sign in.")
+                        with db_connect() as conn: duplicate=conn.execute("SELECT 1 FROM students WHERE lower(username)=lower(?) OR lower(email)=lower(?)",(new_username.strip(),new_email.strip().lower())).fetchone()
+                        if duplicate: st.error("That username or email is already registered.")
+                        else:
+                            pending=json.dumps({"name":new_name,"username":new_username,"email":new_email,"password":new_password,"course":new_course})
+                            if create_email_otp(new_email,"student_registration",pending): st.session_state.pending_student_registration=pending; st.success("Verification code sent to your email. Enter it below to complete registration.")
+                if st.session_state.get("pending_student_registration"):
+                    with st.form("student_email_otp_form"):
+                        verification_code=st.text_input("6-digit email verification code",max_chars=6)
+                        verify_submit=st.form_submit_button("Verify email and create account")
+                    if verify_submit:
+                        pending=json.loads(st.session_state.pending_student_registration); email=pending["email"]
+                        if check_email_otp(email,verification_code,"student_registration"):
+                            ok,message=register_student(pending["name"],pending["username"],email,pending["password"],pending["course"])
+                            (st.success if ok else st.error)(message)
+                            if ok: del st.session_state.pending_student_registration; st.info("Email verified. Your account is ready; sign in.")
+                        else: st.error("Invalid or expired verification code. Request a new code by submitting the registration form again.")
         elif auth_mode == "Teacher / Faculty":
             st.caption("Faculty access is reviewed by the college administrator. Requests do not grant access automatically.")
             request_tab, faculty_login_tab = st.tabs(["Request faculty access", "Faculty login"])
@@ -461,18 +535,30 @@ if not st.session_state.logged_in:
                     fac_submit=st.form_submit_button("Submit faculty access request", use_container_width=True, type="primary")
                 if fac_submit:
                     if not all([fac_name.strip(),fac_username.strip(),fac_email.strip(),fac_department,fac_designation.strip()]): st.error("Please complete every field.")
+                    elif not valid_email(fac_email): st.error("Enter a valid email address.")
                     elif len(fac_username.strip())<3: st.error("Username must contain at least 3 characters.")
                     elif len(fac_password)<10: st.error("Password must contain at least 10 characters.")
                     elif fac_password != fac_confirm: st.error("Passwords do not match.")
                     else:
-                        try:
-                            with db_connect() as conn:
-                                existing=conn.execute("SELECT username FROM students WHERE lower(username)=lower(?) UNION SELECT username FROM faculty_access_requests WHERE lower(username)=lower(?)",(fac_username.strip(),fac_username.strip())).fetchone()
-                                if existing: st.error("That username is already in use. Choose another.")
-                                else:
-                                    conn.execute("INSERT INTO faculty_access_requests(full_name,username,email,department,designation,password_hash) VALUES(?,?,?,?,?,?)",(fac_name.strip(),fac_username.strip(),fac_email.strip(),fac_department,fac_designation.strip(),hash_password(fac_password)))
-                                    conn.commit(); st.success("Request submitted. The administrator must approve it before faculty access is enabled.")
-                        except sqlite3.IntegrityError: st.error("A request already exists for this username.")
+                        with db_connect() as conn: existing=conn.execute("SELECT username FROM students WHERE lower(username)=lower(?) OR lower(email)=lower(?) UNION SELECT username FROM faculty_access_requests WHERE lower(username)=lower(?) OR lower(email)=lower(?)",(fac_username.strip(),fac_email.strip().lower(),fac_username.strip(),fac_email.strip().lower())).fetchone()
+                        if existing: st.error("That username or email is already in use.")
+                        else:
+                            pending=json.dumps({"name":fac_name,"username":fac_username,"email":fac_email,"department":fac_department,"designation":fac_designation,"password":fac_password})
+                            if create_email_otp(fac_email,"faculty_registration",pending): st.session_state.pending_faculty_registration=pending; st.success("Verification code sent. Verify your email to submit the faculty request.")
+                if st.session_state.get("pending_faculty_registration"):
+                    with st.form("faculty_email_otp_form"):
+                        faculty_otp=st.text_input("6-digit email verification code",max_chars=6)
+                        faculty_verify=st.form_submit_button("Verify email and submit request")
+                    if faculty_verify:
+                        pending=json.loads(st.session_state.pending_faculty_registration); email=pending["email"]
+                        if check_email_otp(email,faculty_otp,"faculty_registration"):
+                            try:
+                                with db_connect() as conn:
+                                    conn.execute("INSERT INTO faculty_access_requests(full_name,username,email,department,designation,password_hash) VALUES(?,?,?,?,?,?)",(pending["name"].strip(),pending["username"].strip(),email.strip().lower(),pending["department"],pending["designation"].strip(),hash_password(pending["password"])))
+                                    conn.commit()
+                                del st.session_state.pending_faculty_registration; st.success("Email verified. Faculty access request submitted; admin approval is required.")
+                            except sqlite3.IntegrityError: st.error("This username or email has already been submitted.")
+                        else: st.error("Invalid or expired verification code. Submit the request again to receive a new code.")
             with faculty_login_tab:
                 st.info("Faculty sign-in will be enabled after your request is approved. If already approved, use the credentials confirmed by the administrator.")
                 with st.form("faculty_login_form"):
@@ -514,21 +600,19 @@ if not st.session_state.logged_in:
                 with st.expander(str(faq_row["question"])): st.write(str(faq_row["answer"]))
         else: st.info("FAQs are unavailable because faqs.csv must contain 'question' and 'answer' columns.")
     with st.expander("Forgot your password?", expanded=False):
-        st.write("Submit a password-reset request. The administrator will verify your account before taking action.")
+        st.write("A temporary password will be sent to the email registered with your account. After signing in, change it from the sidebar.")
         with st.form("forgot_password_form", clear_on_submit=True):
             reset_identity=st.text_input("Username or registered email")
-            reset_submit=st.form_submit_button("Request password reset")
+            reset_submit=st.form_submit_button("Send temporary password")
         if reset_submit:
             identity=reset_identity.strip()
-            if identity:
-                with db_connect() as conn:
-                    found=conn.execute("SELECT username,email FROM students WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) AND role != 'admin'",(identity,identity)).fetchone()
-                    if found:
-                        pending=conn.execute("SELECT id FROM password_reset_requests WHERE username=? AND status='Pending'",(found["username"],)).fetchone()
-                        if not pending: conn.execute("INSERT INTO password_reset_requests(username,email) VALUES(?,?)",(found["username"],found["email"]))
-                        conn.commit()
-                st.success("If the details match an account, a reset request has been recorded.")
-            else: st.warning("Enter your username or registered email.")
+            with db_connect() as conn: found=conn.execute("SELECT username,email,role FROM students WHERE (lower(username)=lower(?) OR lower(email)=lower(?)) AND role IN ('student','faculty') AND active=1",(identity,identity)).fetchone()
+            if found and found["email"]:
+                temp_password=secrets.token_urlsafe(9)
+                if send_email(found["email"],"College portal temporary password",f"Your temporary password is: {temp_password}\n\nSign in using this password, then immediately change it in the portal sidebar. It is recommended that you do not share it."):
+                    with db_connect() as conn: conn.execute("UPDATE students SET password=? WHERE username=?",(hash_password(temp_password),found["username"])); conn.execute("INSERT OR REPLACE INTO password_reset_tokens(username,token_hash,expires_at,temporary_password) VALUES(?,?,?,1)",(found["username"],hash_password(temp_password),(datetime.utcnow()+timedelta(hours=24)).isoformat())); conn.commit()
+                    st.success("If the account exists, a temporary password has been emailed to its registered address.")
+            else: st.success("If the account exists, a temporary password has been emailed to its registered address.")
     st.stop()
 
 # Verify role from database on every app rerun, rather than trusting only session state.
@@ -707,6 +791,26 @@ if st.session_state.user_role == "admin":
                     with db_connect() as conn: conn.execute("INSERT INTO timetables(course, day, schedule) VALUES (?, ?, ?)", (course, day, schedule.strip())); conn.commit()
                     st.success("Timetable row added."); st.rerun()
                 else: st.error("Enter a schedule.")
+
+        st.markdown("### Upload timetable PDF or image (visible to students and faculty)")
+        with st.form("timetable_upload_form", clear_on_submit=True):
+            upload_course=st.selectbox("Timetable applies to", ["All courses"]+sorted(set(["B.Tech CSE", "B.Tech IT", "B.Tech ECE", "B.Tech Mechanical", "MBA", "MCA"]+[r["course"] for r in timetable_rows])), key="timetable_upload_course")
+            timetable_file=st.file_uploader("Upload timetable PDF or picture", type=["pdf","png","jpg","jpeg","webp"], key="timetable_file_upload")
+            upload_submit=st.form_submit_button("Publish uploaded timetable")
+        if upload_submit:
+            if not timetable_file: st.warning("Choose a PDF or image file first.")
+            else:
+                with db_connect() as conn:
+                    conn.execute("INSERT INTO timetable_uploads(course,file_name,file_type,file_data) VALUES(?,?,?,?)",(upload_course,timetable_file.name,timetable_file.type,timetable_file.getvalue()))
+                    conn.commit()
+                st.success("Uploaded timetable published to student and faculty portals."); st.rerun()
+        with db_connect() as conn: uploads=conn.execute("SELECT id,course,file_name,uploaded_on FROM timetable_uploads ORDER BY uploaded_on DESC").fetchall()
+        if uploads:
+            st.dataframe([dict(x) for x in uploads],use_container_width=True,hide_index=True)
+            del_upload=st.selectbox("Delete uploaded timetable",["None"]+[str(x["id"]) for x in uploads],key="del_timetable_upload")
+            if st.button("Delete selected upload",key="delete_timetable_upload") and del_upload!="None":
+                with db_connect() as conn: conn.execute("DELETE FROM timetable_uploads WHERE id=?",(int(del_upload),)); conn.commit()
+                st.success("Uploaded timetable removed."); st.rerun()
 
     with admin_tabs[7]:
         st.subheader("Faculty directory")
@@ -907,36 +1011,75 @@ if st.session_state.user_role == "faculty":
         if st.button("Log out", use_container_width=True, key="faculty_logout"):
             logout()
     st.title("Faculty workspace")
-    st.caption("Publish academic updates and assignments for students. Use verified information only.")
-    faculty_tabs=st.tabs(["Overview", "Publish announcement", "Create assignment", "Faculty directory"])
+    st.caption("Manage academic activity, attendance, timetable, announcements, and assignments.")
+    with db_connect() as conn:
+        course_opts=sorted(set([r["course"] for r in conn.execute("SELECT DISTINCT course FROM students WHERE role='student' AND active=1 AND course IS NOT NULL AND course<>'' ORDER BY course").fetchall()]+[r["course"] for r in conn.execute("SELECT DISTINCT course FROM timetables WHERE course IS NOT NULL AND course<>'' ORDER BY course").fetchall()]))
+        announcement_count=conn.execute("SELECT COUNT(*) n FROM announcements").fetchone()["n"]
+        assignment_count=conn.execute("SELECT COUNT(*) n FROM assignments").fetchone()["n"]
+        attendance_count=conn.execute("SELECT COUNT(*) n FROM attendance").fetchone()["n"]
+    if not course_opts: course_opts=["B.Tech CSE"]
+    faculty_tabs=st.tabs(["Overview", "Mark Attendance", "Attendance Records", "Timetable", "Publish announcement", "Create assignment", "Faculty directory"])
     with faculty_tabs[0]:
-        with db_connect() as conn:
-            announcement_count=conn.execute("SELECT COUNT(*) n FROM announcements").fetchone()["n"]
-            assignment_count=conn.execute("SELECT COUNT(*) n FROM assignments").fetchone()["n"]
-        a,b=st.columns(2); a.metric("Published announcements",announcement_count); b.metric("Assignments",assignment_count)
+        a,b,c=st.columns(3); a.metric("Announcements",announcement_count); b.metric("Assignments",assignment_count); c.metric("Attendance records",attendance_count)
+        with db_connect() as conn: recent=[dict(r) for r in conn.execute("SELECT a.class_date,a.course,s.name,s.username,a.status FROM attendance a JOIN students s ON s.username=a.username ORDER BY a.class_date DESC,a.id DESC LIMIT 10").fetchall()]
+        if recent: st.subheader("Recent attendance"); st.dataframe(recent,use_container_width=True,hide_index=True)
     with faculty_tabs[1]:
+        st.subheader("Mark attendance for your lecture")
+        mark_course=st.selectbox("Course / class",course_opts,key="faculty_mark_course")
+        mark_date=st.date_input("Lecture date",key="faculty_mark_date")
+        with db_connect() as conn:
+            roster=[dict(r) for r in conn.execute("SELECT username,name,course FROM students WHERE role='student' AND active=1 AND course=? ORDER BY name",(mark_course,)).fetchall()]
+            saved={r["username"]:r["status"] for r in conn.execute("SELECT username,status FROM attendance WHERE class_date=? AND course=?",(mark_date.isoformat(),mark_course)).fetchall()}
+        if roster:
+            st.caption(f"{len(roster)} students · {mark_course} · {mark_date.strftime('%d %b %Y')}")
+            roster_df=pd.DataFrame([{"Username":r["username"],"Student":r["name"],"Status":saved.get(r["username"],"Present")} for r in roster])
+            edited=st.data_editor(roster_df,use_container_width=True,hide_index=True,key="faculty_roster_editor",disabled=["Username","Student"],column_config={"Status":st.column_config.SelectboxColumn(options=["Present","Absent","Late","Excused"],required=True)})
+            notes=st.text_input("Lecture notes (optional)")
+            if st.button("Save attendance",type="primary",key="save_faculty_attendance"):
+                with db_connect() as conn:
+                    for _,row in edited.iterrows(): conn.execute("INSERT INTO attendance(username,class_date,course,status,notes) VALUES(?,?,?,?,?) ON CONFLICT(username,class_date,course) DO UPDATE SET status=excluded.status,notes=excluded.notes",(row["Username"],mark_date.isoformat(),mark_course,row["Status"],notes.strip()))
+                    conn.commit()
+                st.success("Attendance saved for this lecture."); st.rerun()
+        else: st.info("No students are registered under this course yet.")
+    with faculty_tabs[2]:
+        st.subheader("Attendance records and report")
+        filter_course=st.selectbox("Filter course",["All courses"]+course_opts,key="faculty_report_course")
+        with db_connect() as conn:
+            sql="SELECT a.class_date,a.course,s.name,s.username,a.status,a.notes FROM attendance a JOIN students s ON s.username=a.username"; params=[]
+            if filter_course!="All courses": sql+=" WHERE a.course=?"; params.append(filter_course)
+            sql+=" ORDER BY a.class_date DESC,s.name"
+            report=[dict(r) for r in conn.execute(sql,params).fetchall()]
+        if report:
+            present=sum(1 for r in report if r["status"] in ("Present","Late")); absent=sum(1 for r in report if r["status"]=="Absent")
+            x,y,z=st.columns(3); x.metric("Records",len(report)); y.metric("Present / late",present); z.metric("Absent",absent)
+            st.dataframe(report,use_container_width=True,hide_index=True); st.download_button("Download attendance CSV",pd.DataFrame(report).to_csv(index=False),"attendance_report.csv","text/csv")
+        else: st.info("No attendance records found.")
+    with faculty_tabs[3]:
+        st.subheader("Published timetable")
+        tcourse=st.selectbox("Course",course_opts,key="faculty_timetable_course")
+        show_timetable_uploads(tcourse)
+        ttable=get_course_timetable(tcourse)
+        if ttable: st.table(pd.DataFrame({"Day":list(ttable.keys()),"Schedule":list(ttable.values())}))
+        else: st.info("No timetable rows have been published for this course.")
+    with faculty_tabs[4]:
         with st.form("faculty_announcement_form",clear_on_submit=True):
-            title=st.text_input("Announcement title")
-            details=st.text_area("Announcement details")
+            title=st.text_input("Announcement title"); details=st.text_area("Announcement details")
             publish=st.form_submit_button("Publish announcement",type="primary")
         if publish:
             if title.strip() and details.strip():
                 with db_connect() as conn: conn.execute("INSERT INTO announcements(title,details) VALUES(?,?)",(title.strip(),details.strip())); conn.commit()
                 st.success("Announcement published."); st.rerun()
             else: st.error("Add a title and details.")
-    with faculty_tabs[2]:
+    with faculty_tabs[5]:
         with st.form("faculty_assignment_form",clear_on_submit=True):
-            course=st.selectbox("Course",["B.Tech CSE","B.Tech IT","B.Tech ECE","B.Tech Mechanical","MBA","MCA","All courses"])
-            title=st.text_input("Assignment title")
-            details=st.text_area("Instructions")
-            due_date=st.date_input("Due date")
+            course=st.selectbox("Course",["All courses"]+course_opts); title=st.text_input("Assignment title"); details=st.text_area("Instructions"); due_date=st.date_input("Due date")
             publish_assignment=st.form_submit_button("Create assignment",type="primary")
         if publish_assignment:
             if title.strip():
                 with db_connect() as conn: conn.execute("INSERT INTO assignments(course,title,details,due_date) VALUES(?,?,?,?)",(course,title.strip(),details.strip(),due_date.isoformat())); conn.commit()
                 st.success("Assignment created."); st.rerun()
             else: st.error("Enter an assignment title.")
-    with faculty_tabs[3]:
+    with faculty_tabs[6]:
         with db_connect() as conn: rows=[dict(r) for r in conn.execute("SELECT name,department,designation,email,phone,office FROM faculty ORDER BY department,name").fetchall()]
         if rows: st.dataframe(rows,use_container_width=True,hide_index=True)
         else: st.info("Faculty directory is not populated yet.")
@@ -1171,6 +1314,7 @@ if active_section == "AI Help Desk":
 
 if active_section == "Timetable":
     st.subheader("📅 Weekly timetable")
+    show_timetable_uploads(student_data["course"])
     timetable = get_course_timetable(student_data["course"])
     if timetable:
         days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
