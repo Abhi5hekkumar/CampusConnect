@@ -76,30 +76,120 @@ div[data-testid="stFileUploader"] { min-width:0; }
 """, unsafe_allow_html=True)
 
 API_KEY = get_config("GROQ_API_KEY").strip()
+client = Groq(api_key=API_KEY) if API_KEY else None
 if not API_KEY:
-    st.error("Groq API key missing. Add GROQ_API_KEY under Streamlit App Settings → Secrets.")
-    st.stop()
-client = Groq(api_key=API_KEY)
+    st.sidebar.warning("AI features are disabled: add GROQ_API_KEY to Streamlit Secrets.")
 
-if not FAQ_PATH.exists():
-    st.error("faqs.csv was not found beside app.py.")
-    st.stop()
-faq_df = pd.read_csv(FAQ_PATH)
+@st.cache_data(show_spinner=False)
+def load_faqs(path_string, modified_timestamp):
+    path = Path(path_string)
+    if not path.exists():
+        return pd.DataFrame(columns=["question", "answer"])
+    try:
+        data = pd.read_csv(path)
+        if not {"question", "answer"}.issubset(data.columns):
+            return pd.DataFrame(columns=["question", "answer"])
+        return data.fillna("")
+    except Exception:
+        return pd.DataFrame(columns=["question", "answer"])
+
+faq_df = load_faqs(str(FAQ_PATH), FAQ_PATH.stat().st_mtime if FAQ_PATH.exists() else 0)
+if faq_df.empty:
+    st.sidebar.info("FAQ content is empty or unavailable. Add question/answer rows to faqs.csv.")
 
 # ---------------- Database and authentication ----------------
+class DictCursorAdapter:
+    """Normalize SQLite and libSQL/Turso query rows to dict-like rows."""
+    def __init__(self, cursor):
+        self._cursor = cursor
+        self._columns = [column[0] for column in (cursor.description or [])]
+
+    def _normalize(self, row):
+        if row is None:
+            return None
+        if isinstance(row, dict):
+            return row
+        try:
+            return dict(row)
+        except (TypeError, ValueError):
+            return dict(zip(self._columns, row))
+
+    def fetchone(self):
+        return self._normalize(self._cursor.fetchone())
+
+    def fetchall(self):
+        return [self._normalize(row) for row in self._cursor.fetchall()]
+
+    def fetchmany(self, size=None):
+        rows = self._cursor.fetchmany(size) if size is not None else self._cursor.fetchmany()
+        return [self._normalize(row) for row in rows]
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    @property
+    def rowcount(self):
+        return getattr(self._cursor, "rowcount", -1)
+
+    @property
+    def lastrowid(self):
+        return getattr(self._cursor, "lastrowid", None)
+
+    def __iter__(self):
+        for row in self._cursor:
+            yield self._normalize(row)
+
+
+class DatabaseConnectionAdapter:
+    """Small connection wrapper giving both SQLite and Turso consistent rows."""
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, sql, parameters=()):
+        return DictCursorAdapter(self._connection.execute(sql, parameters))
+
+    def executemany(self, sql, parameters):
+        return DictCursorAdapter(self._connection.executemany(sql, parameters))
+
+    def commit(self):
+        return self._connection.commit()
+
+    def rollback(self):
+        return self._connection.rollback()
+
+    def close(self):
+        return self._connection.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            if exc_type is None:
+                self.commit()
+            else:
+                self.rollback()
+        finally:
+            self.close()
+        return False
+
+
 def db_connect():
-    """Connect to Turso Cloud when credentials are configured; otherwise use local SQLite."""
+    """Connect to Turso Cloud when configured; otherwise use local SQLite.
+
+    All rows are normalized to dictionaries so code using row['column'] works
+    consistently with both database backends.
+    """
     turso_url = get_config("TURSO_DATABASE_URL").strip()
     turso_token = get_config("TURSO_AUTH_TOKEN").strip()
 
     if turso_url and turso_token:
-        conn = libsql.connect(turso_url, auth_token=turso_token)
+        raw_conn = libsql.connect(turso_url, auth_token=turso_token)
     else:
-        # Local development fallback. Streamlit Cloud should have both secrets configured.
-        conn = sqlite3.connect(DB_PATH, timeout=10)
-
-        conn.row_factory = sqlite3.Row
-    return conn
+        raw_conn = sqlite3.connect(DB_PATH, timeout=20)
+        raw_conn.row_factory = sqlite3.Row
+    return DatabaseConnectionAdapter(raw_conn)
 
 def init_database():
     """Add authentication fields without deleting existing students or timetable rows."""
@@ -154,7 +244,11 @@ def valid_email(email: str) -> bool:
     return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email.strip()))
 
 def send_email(to_email: str, subject: str, body: str) -> bool:
-    host=get_config("SMTP_HOST"); port=int(get_config("SMTP_PORT", "587") or 587)
+    host=get_config("SMTP_HOST")
+    try:
+        port=int(get_config("SMTP_PORT", "587") or 587)
+    except (TypeError, ValueError):
+        port=587
     sender=get_config("SMTP_EMAIL"); password=get_config("SMTP_PASSWORD")
     if not all([host,sender,password]):
         st.error("Email service is not configured. Add SMTP_HOST, SMTP_PORT, SMTP_EMAIL and SMTP_PASSWORD to .env / Streamlit secrets.")
@@ -164,16 +258,22 @@ def send_email(to_email: str, subject: str, body: str) -> bool:
         with smtplib.SMTP(host,port,timeout=20) as server:
             server.starttls(); server.login(sender,password); server.send_message(msg)
         return True
-    except Exception as e:
-        st.error(f"Email could not be sent: {e}")
+    except Exception:
+        st.error("Email could not be sent. Please verify the email-service settings and try again.")
         return False
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12)).decode("utf-8")
+    rounds = int(get_config("BCRYPT_ROUNDS", "12") or 12)
+    rounds = max(10, min(rounds, 14))
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=rounds)).decode("utf-8")
 
 def password_matches(stored_password: str, candidate: str) -> bool:
-    # New accounts use bcrypt. Existing demo accounts used plaintext; migrate them
-    # to bcrypt after their first successful login, without losing the account.
+    # Normalize database values before checking. New accounts use bcrypt;
+    # legacy plaintext records are upgraded after successful authentication.
+    if stored_password is None:
+        return False
+    stored_password = str(stored_password)
+    candidate = str(candidate or "")
     if stored_password.startswith(("$2a$", "$2b$", "$2y$")):
         try:
             return bcrypt.checkpw(candidate.encode("utf-8"), stored_password.encode("utf-8"))
@@ -274,10 +374,19 @@ def bootstrap_admin_from_environment():
         ).fetchone()
 
         if row:
+            # Avoid rewriting/hash-calculating the admin password on every rerun.
+            existing = conn.execute(
+                "SELECT password FROM students WHERE lower(username)=lower(?)",
+                (username,)
+            ).fetchone()
+            if not existing or not password_matches(existing.get("password"), password):
+                conn.execute(
+                    "UPDATE students SET password=? WHERE lower(username)=lower(?)",
+                    (hash_password(password), username)
+                )
             conn.execute(
-                "UPDATE students SET password=?, name=?, role='admin', active=1 "
-                "WHERE lower(username)=lower(?)",
-                (hash_password(password), "College Administrator", username)
+                "UPDATE students SET name=?, role='admin', active=1 WHERE lower(username)=lower(?)",
+                ("College Administrator", username)
             )
         else:
             conn.execute(
@@ -288,9 +397,6 @@ def bootstrap_admin_from_environment():
             )
         conn.commit()
 
-init_database()
-bootstrap_admin_from_environment()
-
 # Seed only empty public-information fields from the official GNIOT website.
 # Admin edits are never overwritten on subsequent app launches.
 OFFICIAL_PUBLIC_INFO = {
@@ -299,19 +405,33 @@ OFFICIAL_PUBLIC_INFO = {
     "vision": ("Our vision", "Be known globally for value-added education, innovation, and research at the intersection of disciplines in service of humankind."),
     "history": ("Founding and history", "The official GNIOT history page states that the institute was established in 2001 by Shri Ram Educational Trust, Noida. The Trust was formed in 2000. GNIOT is located in Knowledge Park II, Greater Noida, Uttar Pradesh. Please verify any individual founder attribution with the college before publishing it."),
 }
-with db_connect() as conn:
-    for section, (title, content) in OFFICIAL_PUBLIC_INFO.items():
-        existing = conn.execute("SELECT content FROM college_info WHERE section=?", (section,)).fetchone()
-        if not existing:
-            conn.execute("INSERT INTO college_info(section,title,content) VALUES(?,?,?)", (section, title, content))
-        elif not (existing["content"] or "").strip():
-            conn.execute("UPDATE college_info SET title=?, content=? WHERE section=?", (title, content, section))
-    conn.commit()
+def seed_public_information():
+    with db_connect() as conn:
+        for section, (title, content) in OFFICIAL_PUBLIC_INFO.items():
+            existing = conn.execute("SELECT content FROM college_info WHERE section=?", (section,)).fetchone()
+            if not existing:
+                conn.execute("INSERT INTO college_info(section,title,content) VALUES(?,?,?)", (section, title, content))
+            elif not (existing.get("content") or "").strip():
+                conn.execute("UPDATE college_info SET title=?, content=? WHERE section=?", (title, content, section))
+        conn.commit()
+
+@st.cache_resource(show_spinner=False)
+def initialize_runtime_once():
+    """Initialize schema, configured administrator and seed data once per process."""
+    init_database()
+    bootstrap_admin_from_environment()
+    seed_public_information()
+    return True
+
+initialize_runtime_once()
 
 # ---------------- Preserve the existing voice chatbot ----------------
 def transcribe_audio(audio_bytes):
     """Transcribe microphone audio with Groq Whisper; no local FFmpeg required."""
     if not audio_bytes:
+        return None
+    if client is None:
+        st.warning("Voice transcription is unavailable because GROQ_API_KEY is not configured.")
         return None
     try:
         # Streamlit mic recorder commonly returns WebM/Opus bytes. Groq accepts
@@ -406,6 +526,8 @@ CRITICAL RULES:
 6. Do not invent official college information; if the answer is not in the provided information, say it is not available yet.
 7. If the user asks for full timetable, reply that they can see it via the Timetable button.
 """
+    if client is None:
+        return "The AI Help Desk is temporarily unavailable because its API key is not configured. You can still use the college portal features."
     try:
         messages = [
             {"role": "system", "content": system_instruction},
@@ -440,7 +562,7 @@ CRITICAL RULES:
             return "Groq rejected the API key. Check GROQ_API_KEY in your .env file. Never share your key in chat."
         if "model" in error_text.lower() and ("not found" in error_text.lower() or "decommission" in error_text.lower()):
             return "The configured Groq model is unavailable. Check GROQ_MODEL in your .env file."
-        return f"I couldn't reach the AI service just now. Please try again. (Details: {error_text[:180]})"
+        return "I couldn't reach the AI service just now. Please try again in a moment."
 
 # ---------------- Session state ----------------
 defaults = {
@@ -667,55 +789,92 @@ if st.session_state.user_role == "admin":
     with admin_tabs[1]:
         st.subheader("Teacher / faculty access requests")
         with db_connect() as conn:
-            requests=[dict(r) for r in conn.execute("SELECT id,full_name,username,email,department,designation,status,created_on FROM faculty_access_requests ORDER BY created_on DESC").fetchall()]
+            requests = [dict(r) for r in conn.execute(
+                "SELECT id,full_name,username,email,department,designation,status,created_on "
+                "FROM faculty_access_requests ORDER BY created_on DESC"
+            ).fetchall()]
+
         if not requests:
             st.info("No faculty access requests have been submitted yet.")
         else:
-            st.dataframe(requests,use_container_width=True,hide_index=True)
-            pending=[r for r in requests if r["status"]=="Pending"]
-            if pending:
-                chosen_request=st.selectbox("Choose a pending request",pending,format_func=lambda r:f"{r['full_name']} · {r['department']} · @{r['username']}",key="faculty_request_choice")
-                review_note=st.text_input("Optional review note",key="faculty_review_note")
-                approve_col,reject_col=st.columns(2)
-                with approve_col:
-                    if st.button("Approve faculty request",type="primary",use_container_width=True):
-                        with db_connect() as conn:
-                            conn.execute("INSERT INTO students(username,password,name,fee_status,course,email,role,active) VALUES(?,?,?,'N/A',?,?, 'faculty',1)",(chosen_request["username"],conn.execute("SELECT password_hash FROM faculty_access_requests WHERE id=?",(chosen_request["id"],)).fetchone()[0],chosen_request["full_name"],chosen_request["department"],chosen_request["email"]))
-                            conn.execute("INSERT INTO faculty(name,department,designation,email) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",(chosen_request["full_name"],chosen_request["department"],chosen_request["designation"],chosen_request["email"]))
-                            conn.execute("UPDATE faculty_access_requests SET status='Approved',reviewed_on=CURRENT_TIMESTAMP WHERE id=?",(chosen_request["id"],)); conn.commit()
-                        st.success("Faculty request approved. Note: faculty workspace features will be added in the next implementation step."); st.rerun()
-                with reject_col:
-                    if st.button("Reject request",use_container_width=True):
-                        with db_connect() as conn: conn.execute("UPDATE faculty_access_requests SET status='Rejected',reviewed_on=CURRENT_TIMESTAMP WHERE id=?",(chosen_request["id"],)); conn.commit()
-                        st.success("Request rejected."); st.rerun()
+            st.dataframe(requests, use_container_width=True, hide_index=True)
+            pending = [r for r in requests if r["status"] == "Pending"]
 
-    with admin_tabs[2]:
-        st.subheader("Password reset requests")
-        st.caption("Verify the student's identity before issuing a temporary password. Share it only through an approved private channel.")
-        with db_connect() as conn:
-            reset_rows = [dict(r) for r in conn.execute("SELECT pr.*, s.name FROM password_reset_requests pr LEFT JOIN students s ON s.username=pr.username ORDER BY CASE pr.status WHEN 'Pending' THEN 0 ELSE 1 END, pr.created_on DESC").fetchall()]
-        if not reset_rows:
-            st.info("There are no password reset requests.")
-        else:
-            st.dataframe(reset_rows, use_container_width=True, hide_index=True)
-            pending_resets = [r for r in reset_rows if r["status"] == "Pending"]
-            if pending_resets:
-                reset_choice = st.selectbox("Select a pending request", pending_resets, format_func=lambda r: f"{r.get('name') or r['username']} (@{r['username']}) — request #{r['id']}", key="pending_reset_choice")
-                if st.button("Generate temporary password", type="primary", key="generate_temp_password"):
-                    temporary_password = secrets.token_urlsafe(9)
-                    with db_connect() as conn:
-                        conn.execute("UPDATE students SET password=? WHERE username=? AND role != 'admin'", (hash_password(temporary_password), reset_choice["username"]))
-                        conn.execute("UPDATE password_reset_requests SET status='Resolved', resolved_on=CURRENT_TIMESTAMP WHERE id=?", (reset_choice["id"],))
-                        conn.commit()
-                    st.session_state["issued_temp_password"] = temporary_password
-                    st.session_state["issued_temp_username"] = reset_choice["username"]
-                    st.success("Temporary password generated. Share it privately after verifying the student's identity.")
-            if st.session_state.get("issued_temp_password"):
-                st.warning(f"Temporary password for @{st.session_state.get('issued_temp_username')}: {st.session_state['issued_temp_password']} — copy it now and share privately. It will remain visible to this admin session until you clear it.")
-                if st.button("Clear displayed temporary password", key="clear_temp_password"):
-                    st.session_state.pop("issued_temp_password", None)
-                    st.session_state.pop("issued_temp_username", None)
-                    st.rerun()
+            if pending:
+                chosen_request = st.selectbox(
+                    "Choose a pending request",
+                    pending,
+                    format_func=lambda r: f"{r['full_name']} · {r['department']} · @{r['username']}",
+                    key="faculty_request_choice"
+                )
+                review_note = st.text_input(
+                    "Optional review note",
+                    key="faculty_review_note"
+                )
+                approve_col, reject_col = st.columns(2)
+
+                with approve_col:
+                    if st.button("Approve faculty request", type="primary", use_container_width=True):
+                        try:
+                            with db_connect() as conn:
+                                password_row = conn.execute(
+                                    "SELECT password_hash FROM faculty_access_requests WHERE id=? AND status='Pending'",
+                                    (chosen_request["id"],)
+                                ).fetchone()
+
+                                password_hash = password_row.get("password_hash") if password_row else None
+
+                                if not password_hash:
+                                    st.error("The request is no longer pending or its password was not found.")
+                                else:
+                                    conn.execute(
+                                        """INSERT INTO students
+                                           (username,password,name,fee_status,course,email,role,active)
+                                           VALUES(?,?,?,'N/A',?,?,'faculty',1)""",
+                                        (
+                                            chosen_request["username"],
+                                            password_hash,
+                                            chosen_request["full_name"],
+                                            chosen_request["department"],
+                                            chosen_request["email"],
+                                        )
+                                    )
+                                    conn.execute(
+                                        """INSERT INTO faculty(name,department,designation,email)
+                                           VALUES(?,?,?,?) ON CONFLICT DO NOTHING""",
+                                        (
+                                            chosen_request["full_name"],
+                                            chosen_request["department"],
+                                            chosen_request["designation"],
+                                            chosen_request["email"],
+                                        )
+                                    )
+                                    conn.execute(
+                                        """UPDATE faculty_access_requests
+                                           SET status='Approved',reviewed_on=CURRENT_TIMESTAMP
+                                           WHERE id=? AND status='Pending'""",
+                                        (chosen_request["id"],)
+                                    )
+                                    conn.commit()
+                                    st.success("Faculty request approved successfully!")
+                                    st.rerun()
+                        except sqlite3.IntegrityError:
+                            st.error("Approval failed: this username or email may already exist. Check the student accounts first.")
+                        except Exception as exc:
+                            st.error(f"Approval failed. Please check the database connection and try again. ({type(exc).__name__})")
+
+                with reject_col:
+                    if st.button("Reject request", use_container_width=True):
+                        with db_connect() as conn:
+                            conn.execute(
+                                """UPDATE faculty_access_requests
+                                   SET status='Rejected',reviewed_on=CURRENT_TIMESTAMP
+                                   WHERE id=? AND status='Pending'""",
+                                (chosen_request["id"],)
+                            )
+                            conn.commit()
+                        st.success("Request rejected.")
+                        st.rerun()
 
     with admin_tabs[3]:
         st.subheader("Record attendance")

@@ -1,131 +1,63 @@
-# College Voice Chatbot 🎓
+# GNIT College Help Desk — Updated Streamlit package
 
-An AI-powered college assistant built with Python and Streamlit to help students access academic information through conversational text and voice interactions.
+This package contains the revised full application code based on the supplied `app.py`.
+It retains the existing student, faculty, administrator, chatbot, voice, attendance,
+timetable, assignments, library, announcements, campus information, placement,
+submission, and account-security features.
 
-**🚀 Live Demo:** [Visit College Voice Chatbot](https://info-campusconnect.streamlit.app/)
+## Important before replacing your project
 
-**Project Status:** 🚧 Active Development
+1. Back up your complete current project folder.
+2. **Keep your existing `students.db` (if using local SQLite), `faqs.csv`, `campus_images/`, and `screenshots/`.** These files/data were not part of the code upload and are not included in this package.
+3. Replace your existing `app.py` with this package's `app.py`.
+4. Replace/update `requirements.txt` with this package's requirements.
+5. Keep your existing Streamlit secrets and `.env` private; do not copy secrets into GitHub.
+6. Install dependencies and run the app using the commands below.
 
-## About the Project
+## Run locally (Mac/Linux)
 
-College Voice Chatbot is a work-in-progress application designed to make college-related information easier to access. It combines Google's Gemini AI with student-oriented academic features and voice interaction capabilities.
-
-The project is being developed incrementally, with new features, refinements, and improvements planned over time.
-
-## Features
-
-- **AI-Powered Chatbot:** Generates conversational responses using Google's Gemini API.
-- **Student Authentication:** Student registration and login functionality.
-- **Voice Input:** Supports speech-based interaction.
-- **Text-to-Speech:** Converts responses into audio.
-- **Frequently Asked Questions:** Provides college-related information using an FAQ dataset.
-- **Academic Information:** Includes features for timetables, attendance, and assignments.
-- **Role-Based Portals:** Supports student, faculty, and administrator workflows.
-- **Database Integration:** Uses SQLite for application data.
-- **Multilingual Support:** Includes language-related capabilities that are being refined.
-
-*Features may be incomplete or subject to change during development.*
-
-## Technology Stack
-
-| Technology | Purpose |
-|---|---|
-| Python | Application logic |
-| Streamlit | User interface |
-| Google Gemini API | AI-generated responses |
-| SQLite | Data storage |
-| Pandas | Data processing |
-| SpeechRecognition | Speech recognition |
-| gTTS | Text-to-speech |
-| streamlit-mic-recorder | Microphone input |
-| pydub | Audio processing |
-| bcrypt | Password hashing |
-| python-dotenv | Environment configuration |
-
-## Getting Started
-
-### Prerequisites
-
-- Python installed on your system
-- pip package manager
-- A Google Gemini API key for AI functionality
-- FFmpeg and compatible audio dependencies for relevant voice features
-
-### Installation
-
-1. Clone the repository:
-
-   ```bash
-   git clone YOUR_GITHUB_REPOSITORY_URL
-   cd YOUR_PROJECT_DIRECTORY
-   ```
-
-2. Create a virtual environment:
-
-   ```bash
-   python -m venv .venv
-   ```
-
-3. Activate the environment.
-
-   **macOS/Linux:**
-
-   ```bash
-   source .venv/bin/activate
-   ```
-
-4. Install dependencies:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-5. Configure your `GEMINI_API_KEY` locally using an environment variable or a `.env` file. Never commit real API keys or passwords.
-
-6. Start the application:
-
-   ```bash
-   streamlit run app.py
-   ```
-
-Additional setup may be required depending on the features you use.
-
-## Project Structure
-
-```text
-college-voice-chatbot/
-├── app.py
-├── faqs.csv
-├── requirements.txt
-├── .env.example
-├── .gitignore
-├── README.md
-├── LICENSE
-├── modules/
-└── screenshots/
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
 ```
 
-The structure will evolve as the project grows. Some folders may be added as development continues.
+## Run locally (Windows)
 
-## Development Roadmap
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+streamlit run app.py
+```
 
-- Improve authentication and authorization.
-- Expand the FAQ dataset and academic information.
-- Refine voice recognition and multilingual interactions.
-- Improve error handling and user experience.
-- Organize code into reusable modules.
-- Add automated tests.
-- Improve database management and deployment readiness.
-- Publish a stable public demo when the application is ready.
+## Configuration
 
-## Current Limitations
+Create a local `.env` from `.env.example`, or set values in Streamlit Cloud's **Secrets**.
 
-This project is under active development and is not yet presented as a production-ready college management system. Features, database setup, and deployment requirements may change as development progresses.
+- `GROQ_API_KEY`: enables AI responses and Groq audio transcription. Without it, the portal still loads, but AI features are disabled.
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: configure the Turso/libSQL database. If both are absent, local SQLite (`students.db`) is used.
+- `ADMIN_USERNAME` and `ADMIN_PASSWORD`: creates the administrator account if it does not exist. The configured password is synchronized at startup only when it does not match the existing password.
+- `SMTP_*`: optional password-reset email settings.
 
-## Feedback
+Do not commit `.env`, Streamlit secrets, or any student database.
 
-Suggestions, bug reports, and ideas for improvement are welcome.
+## What was repaired
 
-## License
+- Unified SQLite and Turso row handling so query results support `row['column']` consistently.
+- Normalized database connections and closed connections when their context ends.
+- Database schema/admin/public-information initialization is cached once per Streamlit process instead of running on every interaction.
+- Administrator password hashing is no longer repeated on each Streamlit rerun.
+- FAQ loading is cached and gracefully handles a missing or malformed FAQ file.
+- Missing Groq configuration no longer prevents the rest of the portal from opening.
+- User-facing email/chatbot errors no longer expose raw technical details.
+- Increased local SQLite connection timeout slightly for better tolerance of brief locks.
 
-Refer to the `LICENSE` file for the applicable license terms.
+## Database/data preservation
+
+The application does not delete or recreate your existing database. Schema additions use `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE` checks. Still, test against a backup first before deploying to a production database.
+
+## GitHub cleanup
+
+The included `.gitignore` excludes local databases, credentials, Python caches, virtual environments, and old phase backup files. Review your Git history before publishing: removing a secret from the latest commit does not remove it from previous commits.
