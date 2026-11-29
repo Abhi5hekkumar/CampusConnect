@@ -187,7 +187,7 @@ def db_connect():
     if turso_url and turso_token:
         raw_conn = libsql.connect(turso_url, auth_token=turso_token)
     else:
-    else:
+    
         raw_conn = sqlite3.connect(DB_PATH, timeout=20)
         raw_conn.row_factory = sqlite3.Row
     return DatabaseConnectionAdapter(raw_conn)
