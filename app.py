@@ -184,7 +184,7 @@ def db_connect():
     turso_url = get_config("TURSO_DATABASE_URL").strip()
     turso_token = get_config("TURSO_AUTH_TOKEN").strip()
 
-    if turso_url and turso_token:
+    if turso_url and g:
         raw_conn = libsql.connect(turso_url, auth_token=turso_token)
     else:
     
@@ -214,7 +214,7 @@ def init_database():
         """)
         conn.execute("CREATE TABLE IF NOT EXISTS timetable_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, course TEXT NOT NULL, file_name TEXT NOT NULL, file_type TEXT NOT NULL, file_data BLOB NOT NULL, uploaded_on TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         conn.execute("CREATE TABLE IF NOT EXISTS password_reset_tokens (username TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, temporary_password INTEGER NOT NULL DEFAULT 1)")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(students)").fetchall()}
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(students)").fetchall()}
         if "email" not in columns:
             conn.execute("ALTER TABLE students ADD COLUMN email TEXT")
         if "role" not in columns:
