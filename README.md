@@ -335,10 +335,6 @@ The application uses a database layer designed to support both local and cloud d
 
 The application uses schema initialization and database checks to support existing data while minimizing unnecessary database recreation.
 
-> Always maintain a backup of your database before making significant updates.
 
----
 
-## 🔐 Security Considerations
 
-- Password
