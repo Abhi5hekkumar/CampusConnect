@@ -709,21 +709,49 @@ if not st.session_state.logged_in:
                 else: st.error("Administrator sign-in failed. Use the configured administrator account.")
 
     st.markdown("### College information")
+
     with db_connect() as conn:
-        public_info = {}
-cursor = conn.execute("SELECT section,title,content FROM college_info WHERE section IN ('about','mission','vision','history')")
-while True:
-    row = cursor.fetchone()
-    if row is None:
-        break
-    public_info[row[0]] = {"section": row[0], "title": row[1], "content": row[2]}
-    info_tabs=st.tabs(["About us", "Mission", "Vision", "History"])
-    info_defaults={"about":("About the college","College overview will be published by the administrator."),"mission":("Our mission","The official mission statement will be published by the administrator."),"vision":("Our vision","The official vision statement will be published by the administrator."),"history":("History and founding","Verified founding details will be published by the administrator.")}
-    for tab,key in zip(info_tabs,["about","mission","vision","history"]):
+        rows = conn.execute(
+            """
+            SELECT section, title, content
+            FROM college_info
+            WHERE section IN ('about', 'mission', 'vision', 'history')
+            """
+        ).fetchall()
+
+    public_info = {
+        row["section"]: {
+            "section": row["section"],
+            "title": row["title"],
+            "content": row["content"],
+        }
+        for row in rows
+    }
+
+    info_tabs = st.tabs(["About us", "Mission", "Vision", "History"])
+
+    info_defaults = {
+        "about": ("About the college", "College overview will be published by the administrator."),
+        "mission": ("Our mission", "The official mission statement will be published by the administrator."),
+        "vision": ("Our vision", "The official vision statement will be published by the administrator."),
+        "history": ("History and founding", "Verified founding details will be published by the administrator."),
+    }
+
+    for tab, key in zip(info_tabs, ["about", "mission", "vision", "history"]):
         with tab:
-            info=public_info.get(key,{})
-            st.markdown("#### "+info.get("title",info_defaults[key][0]))
-            st.markdown('<div class="public-info-scroll">'+(info.get("content") or info_defaults[key][1]).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\n","<br><br>")+'</div>',unsafe_allow_html=True)
+            info = public_info.get(key, {})
+            st.markdown("#### " + info.get("title", info_defaults[key][0]))
+            content = info.get("content") or info_defaults[key][1]
+            content = (
+                content.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\n", "<br><br>")
+            )
+            st.markdown(
+                '<div class="public-info-scroll">' + content + '</div>',
+                unsafe_allow_html=True,
+            )
 
     with st.expander("Frequently asked questions", expanded=False):
         if {"question","answer"}.issubset(set(faq_df.columns)):
