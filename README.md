@@ -1,63 +1,344 @@
-# GNIT College Help Desk — Updated Streamlit package
+# 🎓 CampusConnect
 
-This package contains the revised full application code based on the supplied `app.py`.
-It retains the existing student, faculty, administrator, chatbot, voice, attendance,
-timetable, assignments, library, announcements, campus information, placement,
-submission, and account-security features.
+A centralized digital campus support platform designed to simplify access to academic services, college information, student support, and administrative resources.
 
-## Important before replacing your project
+<p align="center">
 
-1. Back up your complete current project folder.
-2. **Keep your existing `students.db` (if using local SQLite), `faqs.csv`, `campus_images/`, and `screenshots/`.** These files/data were not part of the code upload and are not included in this package.
-3. Replace your existing `app.py` with this package's `app.py`.
-4. Replace/update `requirements.txt` with this package's requirements.
-5. Keep your existing Streamlit secrets and `.env` private; do not copy secrets into GitHub.
-6. Install dependencies and run the app using the commands below.
+### 🚀 Live Demo
 
-## Run locally (Mac/Linux)
+**[Open GNIT College Help Desk](https://campus-connectt.streamlit.app)**
+
+</p>
+
+---
+
+## 📖 Overview
+
+**GNIT College Help Desk (CampusConnect)** is a web-based campus support application developed using Python and Streamlit. It provides students, faculty members, and administrators with a unified platform to access academic services, campus information, and support resources.
+
+The application combines traditional college help desk functionality with AI-powered assistance, voice interaction, role-based authentication, and centralized campus information management.
+
+Its objective is to make college-related information more accessible, reduce the complexity of accessing academic services, and improve the overall digital campus experience.
+
+---
+
+## ✨ Key Features
+
+### 👨‍🎓 Student Portal
+- Student registration and authentication
+- Student profile management
+- Access to academic information
+- Attendance information
+- Timetable access
+- Assignment management
+- Assignment submission support
+- Library information
+- Campus announcements
+- Important academic dates
+- Student support services
+
+### 👩‍🏫 Faculty Portal
+- Faculty registration and access requests
+- Faculty authentication
+- Faculty directory
+- Faculty-related academic services
+- Role-based access permissions
+- Administrator approval workflow
+
+### 🔐 Administrator Dashboard
+- Secure administrator login
+- Student account management
+- Faculty access approval
+- Campus information management
+- Announcement management
+- Academic information administration
+- User and access control
+- Administrative management tools
+
+### 🤖 AI-Powered Help Desk
+- AI-powered college assistance
+- Natural-language question answering
+- Academic and campus-related queries
+- Multilingual interaction support
+- Contextual responses
+- AI integration using Groq API
+
+### 🎙️ Voice Assistant
+- Voice-based interaction
+- Audio transcription
+- Speech-related assistance
+- Voice-enabled student queries
+- Accessible interaction capabilities
+
+### 🏫 Campus Information
+- About the college
+- Mission and vision
+- College history
+- Frequently asked questions
+- Faculty information
+- Campus announcements
+- Placement information
+- Important dates and holidays
+
+### 📚 Academic Services
+- Academic timetable
+- Attendance-related information
+- Assignments
+- Submission support
+- Library services
+- Academic resources
+- Student assistance
+
+### 🔒 Account Security
+- Password hashing
+- Secure authentication
+- Role-based access control
+- Faculty approval system
+- Password reset functionality
+- Account management
+- Protected administrative access
+
+---
+
+## 🛠️ Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python | Application development |
+| Streamlit | Web application framework |
+| SQLite | Local database storage |
+| Turso / libSQL | Cloud database integration |
+| Groq API | AI-powered responses and audio processing |
+| Pandas | Data processing |
+| HTML | UI structure and rendering |
+| CSS | Interface customization |
+| SMTP | Email functionality |
+| Git | Version control |
+| GitHub | Source code repository |
+| Streamlit Community Cloud | Cloud deployment |
+
+---
+
+## 🏗️ System Architecture
+
+```text
+                       ┌──────────────────────┐
+                       │    Streamlit UI      │
+                       │  Web Application     │
+                       └──────────┬───────────┘
+                                  │
+                       ┌──────────▼───────────┐
+                       │ Authentication Layer │
+                       │ Student / Faculty /  │
+                       │ Administrator        │
+                       └──────────┬───────────┘
+                                  │
+              ┌───────────────────┼───────────────────┐
+              │                   │                   │
+     ┌────────▼────────┐ ┌────────▼────────┐ ┌────────▼────────┐
+     │ Academic Services│ │ Campus Services │ │ AI Help Desk   │
+     │                 │ │                 │ │                │
+     │ Attendance      │ │ Faculty         │ │ AI Chat        │
+     │ Timetable       │ │ Announcements   │ │ Voice Input    │
+     │ Assignments     │ │ Library         │ │ Transcription  │
+     │ Submissions     │ │ Placement       │ │ AI Responses   │
+     └────────┬────────┘ └────────┬────────┘ └────────┬────────┘
+              │                   │                   │
+              └───────────────────┼───────────────────┘
+                                  │
+                       ┌──────────▼───────────┐
+                       │   Database Layer    │
+                       │ SQLite / Turso      │
+                       └─────────────────────┘
+```
+
+---
+
+## 📂 Project Structure
+
+```text
+CampusConnect/
+│
+├── app.py
+├── requirements.txt
+├── .env.example
+├── .gitignore
+│
+├── faqs.csv
+├── campus_images/
+├── screenshots/
+│
+├── students.db
+│
+└── README.md
+```
+
+> The actual project structure may include additional files or directories depending on the local configuration and development environment.
+
+---
+
+## 🚀 Installation & Setup
+
+Follow these steps to run the application locally.
+
+### Prerequisites
+
+Ensure that the following are installed:
+
+- Python 3.9 or higher
+- pip
+- Git
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Abhi5hekkumar/CampusConnect.git
+```
+
+### 2. Navigate to the Project Directory
+
+```bash
+cd CampusConnect
+```
+
+### 3. Create a Virtual Environment
+
+#### macOS / Linux
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-streamlit run app.py
 ```
 
-## Run locally (Windows)
+#### Windows
 
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
+```
+
+### 4. Install Dependencies
+
+```bash
 pip install -r requirements.txt
+```
+
+### 5. Configure Environment Variables
+
+Create a `.env` file in the project root using `.env.example` as a reference.
+
+Example configuration:
+
+```env
+GROQ_API_KEY=your_groq_api_key
+
+ADMIN_USERNAME=your_admin_username
+ADMIN_PASSWORD=your_secure_admin_password
+
+TURSO_DATABASE_URL=your_turso_database_url
+TURSO_AUTH_TOKEN=your_turso_auth_token
+```
+
+Configure only the services you intend to use.
+
+> ⚠️ Never commit API keys, database credentials, authentication tokens, passwords, `.env` files, or sensitive student data to GitHub.
+
+### 6. Run the Application
+
+```bash
 streamlit run app.py
 ```
 
-## Configuration
+The application will be available locally at:
 
-Create a local `.env` from `.env.example`, or set values in Streamlit Cloud's **Secrets**.
+```text
+http://localhost:8501
+```
 
-- `GROQ_API_KEY`: enables AI responses and Groq audio transcription. Without it, the portal still loads, but AI features are disabled.
-- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: configure the Turso/libSQL database. If both are absent, local SQLite (`students.db`) is used.
-- `ADMIN_USERNAME` and `ADMIN_PASSWORD`: creates the administrator account if it does not exist. The configured password is synchronized at startup only when it does not match the existing password.
-- `SMTP_*`: optional password-reset email settings.
+---
 
-Do not commit `.env`, Streamlit secrets, or any student database.
+## ⚙️ Configuration
 
-## What was repaired
+The application supports configuration through environment variables or Streamlit Cloud Secrets.
 
-- Unified SQLite and Turso row handling so query results support `row['column']` consistently.
-- Normalized database connections and closed connections when their context ends.
-- Database schema/admin/public-information initialization is cached once per Streamlit process instead of running on every interaction.
-- Administrator password hashing is no longer repeated on each Streamlit rerun.
-- FAQ loading is cached and gracefully handles a missing or malformed FAQ file.
-- Missing Groq configuration no longer prevents the rest of the portal from opening.
-- User-facing email/chatbot errors no longer expose raw technical details.
-- Increased local SQLite connection timeout slightly for better tolerance of brief locks.
+| Variable | Description | Required |
+|---|---|---|
+| `GROQ_API_KEY` | Enables AI responses and supported audio transcription functionality | Optional |
+| `ADMIN_USERNAME` | Administrator username | Required for configured admin account |
+| `ADMIN_PASSWORD` | Administrator password | Required for configured admin account |
+| `TURSO_DATABASE_URL` | Turso database connection URL | Optional |
+| `TURSO_AUTH_TOKEN` | Turso authentication token | Optional |
+| `SMTP_*` | Email configuration for supported email features | Optional |
 
-## Database/data preservation
+### Database Configuration
 
-The application does not delete or recreate your existing database. Schema additions use `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE` checks. Still, test against a backup first before deploying to a production database.
+The application supports two database configurations:
 
-## GitHub cleanup
+**SQLite**
+- Local database storage
+- Suitable for development and testing
+- Uses the `students.db` database file
 
-The included `.gitignore` excludes local databases, credentials, Python caches, virtual environments, and old phase backup files. Review your Git history before publishing: removing a secret from the latest commit does not remove it from previous commits.
+**Turso / libSQL**
+- Cloud database support
+- Suitable for cloud deployment
+- Configured using database URL and authentication token
+
+When Turso credentials are not configured, the application uses local SQLite.
+
+---
+
+## ☁️ Deployment
+
+The application is deployed using **Streamlit Community Cloud**.
+
+### Deployment Process
+
+1. Push the project to GitHub.
+2. Visit [Streamlit Community Cloud](https://share.streamlit.io/).
+3. Sign in using your GitHub account.
+4. Connect your repository.
+5. Select the repository:
+
+   `Abhi5hekkumar/CampusConnect`
+
+6. Select the deployment branch:
+
+   `main`
+
+7. Set the main application file:
+
+   `app.py`
+
+8. Configure application secrets under the app settings.
+9. Deploy the application.
+
+### 🌐 Live Application
+
+**[https://campus-connectt.streamlit.app](https://campus-connectt.streamlit.app)**
+
+---
+
+## 🗄️ Database Management
+
+The application uses a database layer designed to support both local and cloud database environments.
+
+### SQLite
+- Local storage
+- Development environment support
+- Database file: `students.db`
+
+### Turso / libSQL
+- Cloud-hosted database support
+- Remote database connectivity
+- Authentication through environment variables
+
+The application uses schema initialization and database checks to support existing data while minimizing unnecessary database recreation.
+
+> Always maintain a backup of your database before making significant updates.
+
+---
+
+## 🔐 Security Considerations
+
+- Password
