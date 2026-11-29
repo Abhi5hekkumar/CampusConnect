@@ -187,6 +187,7 @@ def db_connect():
     if turso_url and turso_token:
         raw_conn = libsql.connect(turso_url, auth_token=turso_token)
     else:
+    else:
         raw_conn = sqlite3.connect(DB_PATH, timeout=20)
         raw_conn.row_factory = sqlite3.Row
     return DatabaseConnectionAdapter(raw_conn)
@@ -213,7 +214,7 @@ def init_database():
         """)
         conn.execute("CREATE TABLE IF NOT EXISTS timetable_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, course TEXT NOT NULL, file_name TEXT NOT NULL, file_type TEXT NOT NULL, file_data BLOB NOT NULL, uploaded_on TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         conn.execute("CREATE TABLE IF NOT EXISTS password_reset_tokens (username TEXT PRIMARY KEY, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, temporary_password INTEGER NOT NULL DEFAULT 1)")
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(students)")}
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(students)").fetchall()}
         if "email" not in columns:
             conn.execute("ALTER TABLE students ADD COLUMN email TEXT")
         if "role" not in columns:
@@ -709,7 +710,13 @@ if not st.session_state.logged_in:
 
     st.markdown("### College information")
     with db_connect() as conn:
-        public_info={r["section"]:dict(r) for r in conn.execute("SELECT section,title,content FROM college_info WHERE section IN ('about','mission','vision','history')").fetchall()}
+        public_info = {}
+cursor = conn.execute("SELECT section,title,content FROM college_info WHERE section IN ('about','mission','vision','history')")
+while True:
+    row = cursor.fetchone()
+    if row is None:
+        break
+    public_info[row[0]] = {"section": row[0], "title": row[1], "content": row[2]}
     info_tabs=st.tabs(["About us", "Mission", "Vision", "History"])
     info_defaults={"about":("About the college","College overview will be published by the administrator."),"mission":("Our mission","The official mission statement will be published by the administrator."),"vision":("Our vision","The official vision statement will be published by the administrator."),"history":("History and founding","Verified founding details will be published by the administrator.")}
     for tab,key in zip(info_tabs,["about","mission","vision","history"]):
